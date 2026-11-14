@@ -7,11 +7,12 @@ networks:
 volumes:
   rabbitmq_data:
   kafka_data:
+  gateway_postgres_data:
 
 services:
   # ─── REVERSE PROXY / INGRESS (PORT 80) ────────────────────
   nginx:
-    image: nginx:alpine
+    image: nginx:1.28-alpine
     container_name: app-nginx
     restart: always
     ports:
@@ -65,26 +66,74 @@ services:
     networks:
       - app-network
 
+  gateway-db:
+    image: postgres:16-alpine
+    container_name: app-gateway-db
+    restart: always
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-eventpulse}
+      POSTGRES_USER: ${POSTGRES_USER:-eventpulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-eventpulse_dev_password}
+    volumes:
+      - gateway_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - app-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: app-redis
+    restart: always
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - app-network
+
+  gateway-init:
+    build:
+      context: ./backend
+      dockerfile: Gateway/Dockerfile
+    command: ["dotnet", "Gateway.dll", "--initialize-database", "true"]
+    restart: "no"
+    environment:
+      - ConnectionStrings__AuthDb=Host=gateway-db;Port=5432;Database=${POSTGRES_DB:-eventpulse};Username=${POSTGRES_USER:-eventpulse};Password=${POSTGRES_PASSWORD:-eventpulse_dev_password}
+    depends_on:
+      gateway-db:
+        condition: service_healthy
+    networks:
+      - app-network
+
   # ─── BACKEND SERVICES ─────────────────────────────────────
   gateway:
     build:
       context: ./backend
       dockerfile: Gateway/Dockerfile
-    container_name: app-gateway
     restart: always
     environment:
       - ASPNETCORE_ENVIRONMENT=Development
-      - ConnectionStrings__AuthDb=Data Source=/app/data/users.db
+      - ConnectionStrings__AuthDb=Host=gateway-db;Port=5432;Database=${POSTGRES_DB:-eventpulse};Username=${POSTGRES_USER:-eventpulse};Password=${POSTGRES_PASSWORD:-eventpulse_dev_password}
+      - ConnectionStrings__Redis=redis:6379
       - RabbitMQ__Host=rabbitmq
       - RabbitMQ__Username=guest
       - RabbitMQ__Password=guest
       - Kafka__BootstrapServers=kafka:9092
       - Services__BadgeFunctionUrl=http://badge-function/api/badges/generate
-    volumes:
-      - ./data/gateway:/app/data
     depends_on:
-      - rabbitmq
-      - kafka
+      gateway-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_started
+      kafka:
+        condition: service_started
+      redis:
+        condition: service_healthy
     networks:
       - app-network
 

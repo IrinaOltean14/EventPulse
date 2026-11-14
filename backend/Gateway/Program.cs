@@ -16,14 +16,29 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 builder.Services.AddHttpClient();
 
-// 1. Add SignalR & user ID mapping for targeted notifications
-builder.Services.AddSignalR();
+var redisConnectionString = builder.Configuration.GetConnectionString("Redis") ?? "localhost:6379";
+
+// 1. Add SignalR with a shared backplane for notifications across Gateway replicas.
+builder.Services.AddSignalR()
+    .AddStackExchangeRedis(redisConnectionString);
 builder.Services.AddSingleton<IUserIdProvider, EmailBasedUserIdProvider>();
 
-// 2. Add Auth DbContext with SQLite
-var connectionString = builder.Configuration.GetConnectionString("AuthDb") ?? "Data Source=users.db";
+// 2. Add Auth DbContext with PostgreSQL
+var connectionString = builder.Configuration.GetConnectionString("AuthDb")
+    ?? "Host=localhost;Port=5432;Database=eventpulse;Username=eventpulse;Password=eventpulse_dev_password";
+
+if (args.Contains("--initialize-database", StringComparer.OrdinalIgnoreCase))
+{
+    var dbOptions = new DbContextOptionsBuilder<AuthDbContext>()
+        .UseNpgsql(connectionString)
+        .Options;
+    await using var db = new AuthDbContext(dbOptions);
+    await AuthDbInitializer.InitializeAsync(db);
+    return;
+}
+
 builder.Services.AddDbContext<AuthDbContext>(options =>
-    options.UseSqlite(connectionString));
+    options.UseNpgsql(connectionString));
 
 // 3. CORS Configuration
 // Note: SignalR WebSockets require SetIsOriginAllowed / AllowCredentials when called from a browser
@@ -132,75 +147,5 @@ app.MapControllers();
 
 // 7. Map SignalR Hub
 app.MapHub<NotificationHub>("/hubs/notifications");
-
-// Database Initialization & Seeding
-using (var scope = app.Services.CreateScope())
-{
-    var db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
-    db.Database.EnsureCreated();
-
-    if (!db.Users.Any())
-    {
-        db.Users.AddRange(
-            new User
-            {
-                Id = Guid.NewGuid(),
-                FullName = "Attendee",
-                Email = "attendee@conference.com",
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword("123"),
-                Role = "Attendee"
-            },
-            new User
-            {
-                Id = Guid.NewGuid(),
-                FullName = "Admin",
-                Email = "admin@conference.com",
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword("123"),
-                Role = "Admin"
-            }
-        );
-        db.SaveChanges();
-    }
-
-    if (!db.Sessions.Any())
-    {
-        db.Sessions.AddRange(
-            new ConferenceSession
-            {
-                Id = 1,
-                Title = "Designing Event-Driven Microservices with .NET",
-                Speaker = "Dr. E",
-                Description = "Deep dive into MassTransit, RabbitMQ, and real-time streaming architectures.",
-                Room = "Auditorium A",
-                StartTimeUtc = DateTime.UtcNow.AddDays(2).Date.AddHours(10),
-                Price = 49.99m,
-                Capacity = 100
-            },
-            new ConferenceSession
-            {
-                Id = 2,
-                Title = "High-Throughput Streaming with Apache Kafka",
-                Speaker = "Dr. C",
-                Description = "Handling millions of records, partition strategies, and offset management.",
-                Room = "Hall B",
-                StartTimeUtc = DateTime.UtcNow.AddDays(2).Date.AddHours(13),
-                Price = 59.99m,
-                Capacity = 80
-            },
-            new ConferenceSession
-            {
-                Id = 3,
-                Title = "Serverless Architectures & FaaS Patterns",
-                Speaker = "Dr. K",
-                Description = "Cost optimization, cold starts, and building scalable on-demand compute.",
-                Room = "Workshop Room 1",
-                StartTimeUtc = DateTime.UtcNow.AddDays(3).Date.AddHours(9),
-                Price = 29.99m,
-                Capacity = 50
-            }
-        );
-        db.SaveChanges();
-    }
-}
 
 app.Run();
