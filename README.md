@@ -33,8 +33,6 @@ flowchart LR
     RabbitMQ --> TicketWorker
     TicketWorker --> RabbitMQ
     Kafka --> AnalyticsWorker
-    AnalyticsWorker --> RabbitMQ
-    RabbitMQ --> Gateway
     TicketWorker --> BadgeFunction
 ```
 
@@ -46,10 +44,10 @@ flowchart LR
 | Gateway                        | ASP.NET Core REST API, JWT authentication, SignalR hub, and message producer/consumer.                         |
 | PostgreSQL                     | Shared persistent database for Gateway users and sessions.                                                     |
 | Redis                          | SignalR backplane that shares live notifications between Gateway replicas. It is not the application database. |
-| RabbitMQ                       | Delivers booking commands, ticket completion events, and capacity alerts between services.                     |
+| RabbitMQ                       | Delivers booking commands and ticket completion events between services.                                       |
 | TicketWorker                   | Consumes booking commands, records tickets, and publishes ticket completion events.                            |
 | Kafka                          | Streams reservation events to analytics.                                                                       |
-| AnalyticsWorker                | Consumes reservation events, stores analytics/audit records, and publishes capacity alerts.                    |
+| AnalyticsWorker                | Consumes reservation events and stores analytics/audit records.                                                |
 | BadgeFunction                  | Azure Functions HTTP-triggered service that generates QR badge images.                                         |
 | Shell, attendee-mfe, admin-mfe | React applications. The shell loads the attendee and admin applications as federated micro-frontends.          |
 
@@ -85,11 +83,10 @@ The RabbitMQ command is published using MassTransit. The configured `ticket-proc
 
 The Gateway replicas all connect to RabbitMQ and configure these named queues:
 
-| RabbitMQ queue                           | Message consumed                   | Producer            | Consumer and result                                                                                                       |
-| ---------------------------------------- | ---------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| **`ticket-processing-queue`**            | `ProcessTicketBookingCommand`      | Gateway booking API | TicketWorker stores the ticket, optionally sends email, then publishes `TicketProcessedEvent`.                            |
-| **`gateway-ticket-notifications-queue`** | `TicketProcessedEvent`             | TicketWorker        | One Gateway replica updates the session capacity in PostgreSQL and emits capacity, feed, and confirmation SignalR events. |
-| **`gateway-session-alerts-queue`**       | `SessionNearingCapacityAlertEvent` | AnalyticsWorker     | One Gateway replica emits the capacity-alert SignalR event.                                                               |
+| RabbitMQ queue                           | Message consumed              | Producer            | Consumer and result                                                                                                       |
+| ---------------------------------------- | ----------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| **`ticket-processing-queue`**            | `ProcessTicketBookingCommand` | Gateway booking API | TicketWorker stores the ticket, optionally sends email, then publishes `TicketProcessedEvent`.                            |
+| **`gateway-ticket-notifications-queue`** | `TicketProcessedEvent`        | TicketWorker        | One Gateway replica updates the session capacity in PostgreSQL and emits capacity, feed, and confirmation SignalR events. |
 
 These are MassTransit receive queues. A `Publish` sends a message to its MassTransit message-type exchange; the corresponding configured receive endpoint has a binding that routes it to the queue. Thus, the three queue names above are the explicitly configured queue names; MassTransit manages the message exchanges and bindings.
 
@@ -100,13 +97,11 @@ When a `TicketProcessedEvent` is consumed:
 3. It sends **`OnTicketConfirmed`** to the SignalR group named for the attendee's email. The hub adds a connected client to that group when the JWT supplies an email claim. The payload includes the booking ID, attendee, session, status, and a Gateway badge URL.
 4. The attendee micro-frontend receives `OnTicketConfirmed`, clears the pending booking state, and requests the badge from `GET /api/bookings/{bookingId}/badge`. The Gateway calls the BadgeFunction and returns its PNG response to the browser.
 
-#### 5. Analyze reservations and send capacity alerts (Kafka → RabbitMQ → SignalR)
+#### 5. Analyze reservations (Kafka → RabbitMQ → SignalR)
 
 1. The Gateway writes each `SeatReservedEvent` to the Kafka topic **`ticket-reserved-events`**. The event includes booking ID, session ID/name, attendee email, and occurrence time.
 2. The AnalyticsWorker consumes that topic using the Kafka consumer group **`conference-analytics-group`**. This group ID is not a RabbitMQ queue; it identifies the Kafka consumers that share topic partitions and committed offsets.
 3. For each event, AnalyticsWorker updates its own SQLite analytics database: it increments per-session reservation statistics and appends an audit record. It commits the Kafka offset only after processing has completed.
-4. At **80% occupancy or above**, if it has not already sent an alert for that session, AnalyticsWorker publishes a `SessionNearingCapacityAlertEvent` to RabbitMQ. Severity is `Warning` from 80% to below 95%, and `Critical` at 95% or above. The current analytics initialization uses a maximum capacity of 100.
-5. A Gateway replica consumes that event from **`gateway-session-alerts-queue`** and broadcasts **`OnSessionNearingCapacityAlert`** through SignalR. The admin micro-frontend displays the alert.
 
 **Messaging names at a glance**
 
@@ -114,17 +109,16 @@ When a `TicketProcessedEvent` is consumed:
 | ---------- | ------------------------------------ | ----------------- | -------------------------------------------------- |
 | RabbitMQ   | `ticket-processing-queue`            | Queue             | Booking commands for TicketWorker                  |
 | RabbitMQ   | `gateway-ticket-notifications-queue` | Queue             | Processed-ticket events for Gateway                |
-| RabbitMQ   | `gateway-session-alerts-queue`       | Queue             | Analytics capacity alerts for Gateway              |
 | Kafka      | `ticket-reserved-events`             | Topic             | Reservation stream from Gateway to AnalyticsWorker |
 | Kafka      | `conference-analytics-group`         | Consumer group ID | Identifies AnalyticsWorker's Kafka consumer group  |
 
 Kafka has a topic and consumer group here, not a RabbitMQ-style named queue. RabbitMQ and Kafka are separate paths: the booking is sent to RabbitMQ for ticket processing and to Kafka for analytics.
 
-#### 6. What Nginx and Redis do when Gateway is scaled
+#### 5. What Nginx and Redis do when Gateway is scaled
 
 - Nginx sends REST API requests to the Gateway service's available replicas using round-robin balancing.
 - For `/hubs/` SignalR requests, Nginx uses IP-based affinity and forwards WebSocket upgrade headers. Affinity helps a client's connection/reconnection reach a consistent replica; it does not share messages between replicas.
-- **Redis is the SignalR backplane.** If the RabbitMQ consumer on Gateway replica A emits a SignalR event, Redis relays it so clients connected to replicas B or C can also receive it. Redis does not store users, tickets, or session data.
+- **Redis is the SignalR backplane.** If a Gateway replica emits a SignalR event, Redis relays it so clients connected to other replicas can also receive it. Redis does not store users, tickets, or session data.
 - Multiple Gateway replicas consuming the same RabbitMQ queue are competing consumers: one replica processes a given delivery. Redis then distributes its SignalR broadcast across all replicas.
 
 ## Run with Docker Compose
