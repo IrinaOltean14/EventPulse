@@ -60,7 +60,7 @@ flowchart LR
 1. The browser requests the site from Nginx on port 80. Nginx proxies `/` to the `shell` frontend container.
 2. The shell presents login or registration forms and sends the request to `POST /api/auth/login` or `POST /api/auth/register` on the Gateway.
 3. The Gateway verifies or creates the user in PostgreSQL and returns a JWT with the user's identity and role. The shell keeps the token in browser `localStorage`.
-4. Based on the role in the token, the shell loads `AttendeeApp` from the attendee micro-frontend or `AdminApp` from the admin micro-frontend. The shell and both remote apps are served by their own frontend containers; their module-federation remote entries are routed by Nginx.
+4. Based on the role in the token, the shell loads `AttendeeApp` from the attendee micro-frontend or `AdminApp` from the admin micro-frontend. The shell and both remote apps are served by their own frontend containers.
 
 #### 2. Book a session
 
