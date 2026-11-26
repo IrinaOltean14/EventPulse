@@ -95,7 +95,7 @@ When a `TicketProcessedEvent` is consumed:
 3. It sends **`OnTicketConfirmed`** to the SignalR group named for the attendee's email. The hub adds a connected client to that group when the JWT supplies an email claim. The payload includes the booking ID, attendee, session, status, and a Gateway badge URL.
 4. The attendee micro-frontend receives `OnTicketConfirmed`, clears the pending booking state, and requests the badge from `GET /api/bookings/{bookingId}/badge`. The Gateway calls the BadgeFunction and returns its PNG response to the browser.
 
-#### 5. Analyze reservations (Kafka → RabbitMQ → SignalR)
+#### 5. Analyze reservations (Kafka)
 
 1. The Gateway writes each `SeatReservedEvent` to the Kafka topic **`ticket-reserved-events`**. The event includes booking ID, session ID/name, attendee email, and occurrence time.
 2. The AnalyticsWorker consumes that topic using the Kafka consumer group **`conference-analytics-group`**.
