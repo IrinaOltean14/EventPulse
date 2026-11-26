@@ -91,8 +91,6 @@ The Gateway replicas all connect to RabbitMQ and configure these named queues:
 | **`gateway-ticket-notifications-queue`** | `TicketProcessedEvent`             | TicketWorker        | One Gateway replica updates the session capacity in PostgreSQL and emits capacity, feed, and confirmation SignalR events. |
 | **`gateway-session-alerts-queue`**       | `SessionNearingCapacityAlertEvent` | AnalyticsWorker     | One Gateway replica emits the capacity-alert SignalR event.                                                               |
 
-These are MassTransit receive queues. A `Publish` sends a message to its MassTransit message-type exchange; the corresponding configured receive endpoint has a binding that routes it to the queue. Thus, the three queue names above are the explicitly configured queue names; MassTransit manages the message exchanges and bindings.
-
 When a `TicketProcessedEvent` is consumed:
 
 1. The Gateway finds the session by its title, decrements its capacity in PostgreSQL if seats remain, and broadcasts **`OnCapacityUpdated`** to all SignalR clients. The payload contains the session ID and remaining seats.
@@ -103,7 +101,7 @@ When a `TicketProcessedEvent` is consumed:
 #### 5. Analyze reservations and send capacity alerts (Kafka → RabbitMQ → SignalR)
 
 1. The Gateway writes each `SeatReservedEvent` to the Kafka topic **`ticket-reserved-events`**. The event includes booking ID, session ID/name, attendee email, and occurrence time.
-2. The AnalyticsWorker consumes that topic using the Kafka consumer group **`conference-analytics-group`**. This group ID is not a RabbitMQ queue; it identifies the Kafka consumers that share topic partitions and committed offsets.
+2. The AnalyticsWorker consumes that topic using the Kafka consumer group **`conference-analytics-group`**. 
 3. For each event, AnalyticsWorker updates its own SQLite analytics database: it increments per-session reservation statistics and appends an audit record. It commits the Kafka offset only after processing has completed.
 4. At **80% occupancy or above**, if it has not already sent an alert for that session, AnalyticsWorker publishes a `SessionNearingCapacityAlertEvent` to RabbitMQ. Severity is `Warning` from 80% to below 95%, and `Critical` at 95% or above. The current analytics initialization uses a maximum capacity of 100.
 5. A Gateway replica consumes that event from **`gateway-session-alerts-queue`** and broadcasts **`OnSessionNearingCapacityAlert`** through SignalR. The admin micro-frontend displays the alert.
