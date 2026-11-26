@@ -116,13 +116,11 @@ When a `TicketProcessedEvent` is consumed:
 | Kafka      | `ticket-reserved-events`             | Topic             | Reservation stream from Gateway to AnalyticsWorker |
 | Kafka      | `conference-analytics-group`         | Consumer group ID | Identifies AnalyticsWorker's Kafka consumer group  |
 
-Kafka has a topic and consumer group here, not a RabbitMQ-style named queue. RabbitMQ and Kafka are separate paths: the booking is sent to RabbitMQ for ticket processing and to Kafka for analytics.
 
 #### 6. What Nginx and Redis do when Gateway is scaled
 
 - Nginx sends REST API requests to the Gateway service's available replicas using round-robin balancing.
-- For `/hubs/` SignalR requests, Nginx uses IP-based affinity and forwards WebSocket upgrade headers. Affinity helps a client's connection/reconnection reach a consistent replica; it does not share messages between replicas.
-- **Redis is the SignalR backplane.** If the RabbitMQ consumer on Gateway replica A emits a SignalR event, Redis relays it so clients connected to replicas B or C can also receive it. Redis does not store users, tickets, or session data.
+- **Redis is the SignalR backplane.** If the RabbitMQ consumer on Gateway replica A emits a SignalR event, Redis relays it so clients connected to replicas B or C can also receive it. 
 - Multiple Gateway replicas consuming the same RabbitMQ queue are competing consumers: one replica processes a given delivery. Redis then distributes its SignalR broadcast across all replicas.
 
 ## Run with Docker Compose
@@ -154,9 +152,7 @@ The second command permanently removes that stored data.
 ## Scaling notes
 
 - Scale the Gateway with `docker compose up -d --build --scale gateway=3`. The Gateway has no fixed container name, so Compose can create replicas.
-- Nginx 1.28 resolves the Gateway service's changing container addresses and balances REST API requests. SignalR connections use IP affinity and Redis for cross-instance messages.
-- This demonstrates multiple app instances on one Docker host. It is not multi-machine high availability: the Gateway instances, Nginx, PostgreSQL, Redis, RabbitMQ, and Kafka are still dependent on the same host and single broker/database instances.
-- Compose keeps the demo setup simple; before production use, add production secrets, database backups and availability, broker/Redis security, monitoring, and an orchestrator or multi-host deployment.
+
 
 ## Project layout
 
