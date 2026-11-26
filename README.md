@@ -58,7 +58,7 @@ flowchart LR
 1. The browser requests the site from Nginx on port 80. Nginx proxies `/` to the `shell` frontend container.
 2. The shell presents login or registration forms and sends the request to `POST /api/auth/login` or `POST /api/auth/register` on the Gateway.
 3. The Gateway verifies or creates the user in PostgreSQL and returns a JWT with the user's identity and role. The shell keeps the token in browser `localStorage`.
-4. Based on the role in the token, the shell loads `AttendeeApp` from the attendee micro-frontend or `AdminApp` from the admin micro-frontend. The shell and both remote apps are served by their own frontend containers; their module-federation remote entries are routed by Nginx.
+4. Based on the role in the token, the shell loads `AttendeeApp` from the attendee micro-frontend or `AdminApp` from the admin micro-frontend. The shell and both remote apps are served by their own frontend containers.
 
 #### 2. Book a session
 
@@ -88,8 +88,6 @@ The Gateway replicas all connect to RabbitMQ and configure these named queues:
 | **`ticket-processing-queue`**            | `ProcessTicketBookingCommand` | Gateway booking API | TicketWorker stores the ticket, optionally sends email, then publishes `TicketProcessedEvent`.                            |
 | **`gateway-ticket-notifications-queue`** | `TicketProcessedEvent`        | TicketWorker        | One Gateway replica updates the session capacity in PostgreSQL and emits capacity, feed, and confirmation SignalR events. |
 
-These are MassTransit receive queues. A `Publish` sends a message to its MassTransit message-type exchange; the corresponding configured receive endpoint has a binding that routes it to the queue. Thus, the three queue names above are the explicitly configured queue names; MassTransit manages the message exchanges and bindings.
-
 When a `TicketProcessedEvent` is consumed:
 
 1. The Gateway finds the session by its title, decrements its capacity in PostgreSQL if seats remain, and broadcasts **`OnCapacityUpdated`** to all SignalR clients. The payload contains the session ID and remaining seats.
@@ -100,7 +98,7 @@ When a `TicketProcessedEvent` is consumed:
 #### 5. Analyze reservations (Kafka → RabbitMQ → SignalR)
 
 1. The Gateway writes each `SeatReservedEvent` to the Kafka topic **`ticket-reserved-events`**. The event includes booking ID, session ID/name, attendee email, and occurrence time.
-2. The AnalyticsWorker consumes that topic using the Kafka consumer group **`conference-analytics-group`**. This group ID is not a RabbitMQ queue; it identifies the Kafka consumers that share topic partitions and committed offsets.
+2. The AnalyticsWorker consumes that topic using the Kafka consumer group **`conference-analytics-group`**.
 3. For each event, AnalyticsWorker updates its own SQLite analytics database: it increments per-session reservation statistics and appends an audit record. It commits the Kafka offset only after processing has completed.
 
 **Messaging names at a glance**
@@ -112,13 +110,10 @@ When a `TicketProcessedEvent` is consumed:
 | Kafka      | `ticket-reserved-events`             | Topic             | Reservation stream from Gateway to AnalyticsWorker |
 | Kafka      | `conference-analytics-group`         | Consumer group ID | Identifies AnalyticsWorker's Kafka consumer group  |
 
-Kafka has a topic and consumer group here, not a RabbitMQ-style named queue. RabbitMQ and Kafka are separate paths: the booking is sent to RabbitMQ for ticket processing and to Kafka for analytics.
-
 #### 5. What Nginx and Redis do when Gateway is scaled
 
 - Nginx sends REST API requests to the Gateway service's available replicas using round-robin balancing.
-- For `/hubs/` SignalR requests, Nginx uses IP-based affinity and forwards WebSocket upgrade headers. Affinity helps a client's connection/reconnection reach a consistent replica; it does not share messages between replicas.
-- **Redis is the SignalR backplane.** If a Gateway replica emits a SignalR event, Redis relays it so clients connected to other replicas can also receive it. Redis does not store users, tickets, or session data.
+- **Redis is the SignalR backplane.** If the RabbitMQ consumer on Gateway replica A emits a SignalR event, Redis relays it so clients connected to replicas B or C can also receive it.
 - Multiple Gateway replicas consuming the same RabbitMQ queue are competing consumers: one replica processes a given delivery. Redis then distributes its SignalR broadcast across all replicas.
 
 ## Run with Docker Compose
@@ -150,9 +145,6 @@ The second command permanently removes that stored data.
 ## Scaling notes
 
 - Scale the Gateway with `docker compose up -d --build --scale gateway=3`. The Gateway has no fixed container name, so Compose can create replicas.
-- Nginx 1.28 resolves the Gateway service's changing container addresses and balances REST API requests. SignalR connections use IP affinity and Redis for cross-instance messages.
-- This demonstrates multiple app instances on one Docker host. It is not multi-machine high availability: the Gateway instances, Nginx, PostgreSQL, Redis, RabbitMQ, and Kafka are still dependent on the same host and single broker/database instances.
-- Compose keeps the demo setup simple; before production use, add production secrets, database backups and availability, broker/Redis security, monitoring, and an orchestrator or multi-host deployment.
 
 ## Project layout
 
