@@ -66,6 +66,17 @@ public static class AuthDbInitializer
                     StartTimeUtc = DateTime.UtcNow.AddDays(3).Date.AddHours(9),
                     Price = 29.99m,
                     Capacity = 50
+                },
+                new ConferenceSession
+                {
+                    Id = 4,
+                    Title = "Serverless Architectures",
+                    Speaker = "Dr. M",
+                    Description = "Cost optimization, cold starts, and building scalable on-demand compute.",
+                    Room = "Workshop Room 7",
+                    StartTimeUtc = DateTime.UtcNow.AddDays(8).Date.AddHours(9),
+                    Price = 19.99m,
+                    Capacity = 6
                 }
             );
             await db.SaveChangesAsync();

@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.SignalR;
 
 namespace Gateway.Consumers
 {
-    public class SessionAlertConsumer : IConsumer<SessionNearingCapacityAlertEvent>
+    public class SessionAlertConsumer : IConsumer<HighBookingRequestAlertEvent>
     {
         private readonly IHubContext<NotificationHub> _hubContext;
         private readonly ILogger<SessionAlertConsumer> _logger;
@@ -18,21 +18,17 @@ namespace Gateway.Consumers
             _logger = logger;
         }
 
-        public async Task Consume(ConsumeContext<SessionNearingCapacityAlertEvent> context)
+        public async Task Consume(ConsumeContext<HighBookingRequestAlertEvent> context)
         {
             var alert = context.Message;
-            _logger.LogWarning(">>> [Gateway] Received Capacity Alert from AnalyticsWorker: {Session} at {Percent}%",
-                alert.SessionTitle, alert.OccupancyPercentage);
+            _logger.LogWarning(">>> [Gateway] Received high booking-request alert from AnalyticsWorker: {Session} has {Count} requests.",
+                alert.SessionTitle, alert.BookingRequestCount);
 
-            // Broadcast specifically to Admin clients (or to a dedicated group/all)
-            await _hubContext.Clients.All.SendAsync("OnSessionNearingCapacityAlert", new
+            await _hubContext.Clients.All.SendAsync("OnHighBookingRequestAlert", new
             {
                 SessionId = alert.SessionId,
                 SessionTitle = alert.SessionTitle,
-                ReservedSeats = alert.ReservedSeats,
-                MaxCapacity = alert.MaxCapacity,
-                OccupancyPercentage = alert.OccupancyPercentage,
-                Severity = alert.Severity,
+                BookingRequestCount = alert.BookingRequestCount,
                 Timestamp = alert.AlertTriggeredAtUtc
             });
         }

@@ -5,7 +5,7 @@
         public int SessionId { get; set; }
         public string SessionTitle { get; set; } = string.Empty;
         public int TotalSeatsReserved { get; set; }
-        public int MaxCapacity { get; set; } = 100; // or configured per session
+        public int MaxCapacity { get; set; }
         public bool AlertDispatched { get; set; } = false; // prevents spamming the admin on every single ticket
     }
 }

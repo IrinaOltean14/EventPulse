@@ -10,6 +10,8 @@ namespace AnalyticsWorker.Workers
 {
     public class KafkaConsumerWorker : BackgroundService
     {
+        private const int BookingRequestAlertThreshold = 3;
+
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly IConfiguration _configuration;
         private readonly ILogger<KafkaConsumerWorker> _logger;
@@ -135,7 +137,6 @@ namespace AnalyticsWorker.Workers
                     SessionId = seatEvent.SessionId,
                     SessionTitle = seatEvent.SessionName,
                     TotalSeatsReserved = 1,
-                    MaxCapacity = 100,
                     AlertDispatched = false
                 };
                 dbContext.SessionStats.Add(stat);
@@ -163,35 +164,24 @@ namespace AnalyticsWorker.Workers
 
             await dbContext.SaveChangesAsync(cancellationToken);
 
-            _logger.LogInformation("Updated analytics for Session '{Title}' ({Id}): {Reserved}/{Max} seats booked.",
-                stat.SessionTitle, stat.SessionId, stat.TotalSeatsReserved, stat.MaxCapacity);
+            _logger.LogInformation("Updated analytics for Session '{Title}' ({Id}): {BookingRequests} booking requests.",
+                stat.SessionTitle, stat.SessionId, stat.TotalSeatsReserved);
 
-            // 3. Evaluate capacity threshold (Alert at >= 80% occupancy)
-            if (stat.MaxCapacity > 0)
+            // 3. Alert once when the session reaches the booking-request threshold.
+            if (stat.TotalSeatsReserved >= BookingRequestAlertThreshold && !stat.AlertDispatched)
             {
-                double occupancy = ((double)stat.TotalSeatsReserved / stat.MaxCapacity) * 100.0;
+                _logger.LogWarning(">>> [THRESHOLD HIT] Session '{Title}' reached {BookingRequests} booking requests. Emitting alert to RabbitMQ...",
+                    stat.SessionTitle, stat.TotalSeatsReserved);
 
-                if (occupancy >= 80.0 && !stat.AlertDispatched)
-                {
-                    var severity = occupancy >= 95.0 ? "Critical" : "Warning";
+                await publishEndpoint.Publish(new HighBookingRequestAlertEvent(
+                    stat.SessionId,
+                    stat.SessionTitle,
+                    stat.TotalSeatsReserved,
+                    DateTime.UtcNow
+                ), cancellationToken);
 
-                    _logger.LogWarning(">>> [THRESHOLD HIT] Session '{Title}' has reached {Occupancy:F1}% capacity! Emitting alert to RabbitMQ...",
-                        stat.SessionTitle, occupancy);
-
-                    await publishEndpoint.Publish(new SessionNearingCapacityAlertEvent(
-                        stat.SessionId,
-                        stat.SessionTitle,
-                        stat.TotalSeatsReserved,
-                        stat.MaxCapacity,
-                        Math.Round(occupancy, 1),
-                        severity,
-                        DateTime.UtcNow
-                    ), cancellationToken);
-
-                    // Mark alerted to avoid spamming the admin on every subsequent booking
-                    stat.AlertDispatched = true;
-                    await dbContext.SaveChangesAsync(cancellationToken);
-                }
+                stat.AlertDispatched = true;
+                await dbContext.SaveChangesAsync(cancellationToken);
             }
         }
     }

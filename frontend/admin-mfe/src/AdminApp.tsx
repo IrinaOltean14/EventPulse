@@ -11,13 +11,10 @@ interface SessionOverview {
   isSoldOut: boolean;
 }
 
-interface CapacityAlert {
+interface BookingRequestAlert {
   sessionId: number;
   sessionTitle: string;
-  reservedSeats: number;
-  maxCapacity: number;
-  occupancyPercentage: number;
-  severity: 'Warning' | 'Critical';
+  bookingRequestCount: number;
   timestamp: string;
 }
 
@@ -39,7 +36,7 @@ export const AdminApp: React.FC<AdminAppProps> = ({
   apiBaseUrl = 'http://localhost:5000'
 }) => {
   const [sessions, setSessions] = useState<SessionOverview[]>([]);
-  const [alerts, setAlerts] = useState<CapacityAlert[]>([]);
+  const [alerts, setAlerts] = useState<BookingRequestAlert[]>([]);
   const [feed, setFeed] = useState<LiveFeedEvent[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -107,8 +104,8 @@ export const AdminApp: React.FC<AdminAppProps> = ({
       );
     });
 
-    // Catch AnalyticsWorker threshold breach alerts
-    connection.on('OnSessionNearingCapacityAlert', (alert: CapacityAlert) => {
+    // Catch AnalyticsWorker booking-request threshold alerts
+    connection.on('OnHighBookingRequestAlert', (alert: BookingRequestAlert) => {
       setAlerts((prev) => [alert, ...prev.slice(0, 4)]); // Keep latest 5 alerts
     });
 
@@ -170,18 +167,18 @@ export const AdminApp: React.FC<AdminAppProps> = ({
               key={idx}
               style={{
                 ...styles.alertCard,
-                borderColor: alert.severity === 'Critical' ? '#ef4444' : '#f59e0b',
-                background: alert.severity === 'Critical' ? '#450a0a' : '#451a03'
+                borderColor: '#f59e0b',
+                background: '#451a03'
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 'bold', color: alert.severity === 'Critical' ? '#fca5a5' : '#fcd34d' }}>
-                  ⚠️ {alert.severity.toUpperCase()}: Session Nearing Capacity ({alert.occupancyPercentage}% Occupied)
+                <span style={{ fontWeight: 'bold', color: '#fcd34d' }}>
+                  ⚠️ HIGH BOOKING REQUESTS
                 </span>
                 <button style={styles.dismissBtn} onClick={() => dismissAlert(idx)}>✕</button>
               </div>
               <p style={{ margin: '6px 0 0', fontSize: '13px', color: '#e2e8f0' }}>
-                <strong>{alert.sessionTitle}</strong> has booked {alert.reservedSeats} of {alert.maxCapacity} seats.
+                <strong>{alert.sessionTitle}</strong> has received {alert.bookingRequestCount} booking requests.
               </p>
             </div>
           ))}
